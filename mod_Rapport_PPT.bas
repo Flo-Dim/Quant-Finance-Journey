@@ -1034,7 +1034,7 @@ End Function
 Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long, rightCol As Long)
     Dim hdr As Range, poche As Range
     Dim shp As Object, tbl As Object
-    Dim hr As Long, lastR As Long, nbCols As Long, nbDonnees As Long, i As Long, j As Long
+    Dim hr As Long, lastR As Long, nbCols As Long, nbDonnees As Long, i As Long, j As Long, colCoupon As Long
     Dim txt As String, premier As String
     Dim estTotal As Boolean
     Dim couleurNormale As Long, couleur As Long
@@ -1059,6 +1059,11 @@ Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, 
         tbl.Rows.Add
     Loop
 
+    colCoupon = 0                                         ' colonne "Coupon Formule" repérée par le titre de l'en-tête du modèle
+    For j = 2 To nbCols
+        If Left(UCase(Rpt_Nettoyer(tbl.Cell(2, j).Shape.TextFrame.TextRange.Text)), 14) = "COUPON FORMULE" Then colCoupon = j
+    Next j
+
     For i = 1 To nbDonnees
         premier = UCase(Rpt_Nettoyer(Rpt_Texte(ws.Cells(hr + i, leftCol))))
         estTotal = (Left(premier, 5) = "TOTAL")
@@ -1070,6 +1075,7 @@ Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, 
             Else
                 couleur = couleurNormale
                 If Left(txt, 1) = "-" And Rpt_EstNombre(txt) Then couleur = Rpt_Rouge()
+                If COUPONS_EN_BLEU And j = colCoupon Then couleur = Rpt_Bleu()   ' colonne "Coupon Formule" : même bleu que le détail
                 Rpt_EcrireChiffre tbl.Cell(i + 2, j), txt, couleur
             End If
         Next j
