@@ -1,83 +1,103 @@
-'--- Rapport PowerPoint "produits structurés" généré depuis la feuille Report active (Report, Report2...) ---
+' ============================================================================================
+'  RAPPORT POWERPOINT "PRODUITS STRUCTURES"
+'  Génère un PowerPoint à partir de la feuille Report active (Report, Report2...).
+' ============================================================================================
 '
-' MODE D'EMPLOI
-'   1. UNE SEULE FOIS : modifie la constante CHEMIN_MODELE_PPT juste en dessous (chemin complet de ttt.pptx).
-'   2. Sur la feuille Report voulue, lance la macro GenererRapportPPT (bouton ou Alt+F8).
-'   3. Excel demande uniquement dans quel dossier enregistrer le rapport, puis le crée et l'ouvre dans PowerPoint.
+'  UTILISATION
+'    1. Une seule fois : renseigner CHEMIN_MODELE_PPT (chemin complet du modèle ttt.pptx).
+'    2. Sur la feuille Report voulue, lancer la macro GenererRapportPPT.
+'    3. Choisir le dossier de sortie : le rapport est créé (copie du modèle) et ouvert dans PowerPoint.
 '
-' CE QUE LA MACRO REMPLIT (le modèle n'est jamais modifié : on travaille sur une copie)
-'   Le modèle PowerPoint est la référence du design : la macro REMPLIT ses formes (cartes, tableaux, barres, images
-'   des graphiques) sans rien redessiner. Pour changer le look du rapport, modifie le modèle dans PowerPoint.
-'   - Dates du modèle ("XX.XX.20XX", "xx/xx/20xx", "Décembre 2026", vraies dates...) : remplacées par la date du jour
-'   - Synthèse (1/2) : chiffres clés, tableau du portefeuille, barrières, position des autocalls, notes
-'   - Synthèse (2/2) : chaque graphique de la feuille prend la place d'une image d'exemple du modèle
-'   - Portefeuille (i/N) : tableau du modèle rempli, 7 produits par page (pages ajoutées si besoin).
-'     Les colonnes affichées sont choisies par les 1 / 0 de la ligne 28 de la feuille Report (B à AN) :
-'     une colonne non choisie est retirée du tableau, une colonne choisie absente du modèle est ajoutée.
-'   - Produits remboursés : feuille "Remb_" + nom du Report (total en première ligne), pages ajoutées si besoin
-'   La date de l'en-tête "Produit au ..." du détail reste celle écrite dans Excel (titre de la colonne du nom).
-'   Les autres textes du modèle (profil, disclaimers, glossaire, texte du bas...) ne sont jamais touchés.
-'   Formes retrouvées par leur NOM : CarteChiffre1..6, TableauSynthese, TableauBarrieres, PosLabel/PosFond/PosBarre/
-'   PosValeur 1..4 (dans des groupes), NotesSynthese, TableauRapport. Ne les renomme pas dans le modèle.
+'  PRINCIPE
+'    Le modèle PowerPoint donne le design : la macro REMPLIT ses formes, elle ne redessine rien.
+'    Les formes sont retrouvées par leur nom (CarteChiffre1..6, TableauSynthese, TableauBarrieres,
+'    PosLabel/PosFond/PosBarre/PosValeur 1..4, NotesSynthese, TableauRapport) : ne pas les renommer.
+'    Les colonnes d'Excel sont repérées par leur titre (ligne 30), jamais par leur lettre.
 '
-' Le code est autonome : tous les noms commencent par Rpt_ pour ne pas gêner les autres modules.
+'  DIAPOSITIVES REMPLIES
+'    Synthèse 1/2    : cartes de chiffres, tableau du portefeuille, barrières, position des autocalls, notes
+'    Synthèse 2/2    : graphiques d'Excel, collés à la place des images d'exemple
+'    Portefeuille    : un tableau par page, colonnes choisies par les 1 / 0 de la ligne 28 (B à AN)
+'    Remboursés      : feuille "Remb_" + nom du Report
+'    Dates           : toutes les dates du modèle prennent la date de "Produit au jj/mm/aaaa" (Excel)
+'    Le reste du modèle (profil, disclaimers, glossaire, texte du bas) n'est jamais modifié.
+'
+'  ORGANISATION DU CODE
+'    Réglages (haut du module) : chemin, options, couleurs, seuils, mise en page
+'    1) Point d'entrée         5) Graphiques (diapo 2/2)
+'    2) Contrôles et lecture   6) Tableaux paginés (portefeuille, remboursés)
+'       d'Excel                7) Outils
+'    3) Dates
+'    4) Synthèse (diapo 1/2)
+'  Toutes les procédures commencent par Rpt_ pour ne pas gêner les autres modules.
+' ============================================================================================
 
 Option Explicit
 
-' >>> A MODIFIER UNE FOIS : emplacement du modèle PowerPoint (ttt.pptx) partagé par les banquiers <<<
-Private Const CHEMIN_MODELE_PPT As String = "\\serveur\partage\Modeles\ttt.pptx"
+'======================================================================
+' REGLAGES
+'======================================================================
 
+' --- Fichiers ---
+Private Const CHEMIN_MODELE_PPT As String = "\\serveur\partage\Modeles\ttt.pptx"   ' A MODIFIER UNE FOIS
 Private Const NOM_FEUILLE_CONFIG_RPT As String = "Config_Import"
-Private Const LIGNE_ENTETE_RPT As Long = 30          ' ligne des titres de colonnes dans Report
-Private Const PREMIERE_LIGNE_RPT As Long = 31        ' première ligne produit dans Report
-Private Const MAX_PRODUITS_PAGE As Long = 7          ' produits max par diapo de détail (baisse ce chiffre si les pages sont trop chargées)
-Private Const MAX_REMB_PAGE As Long = 10             ' lignes max par diapo "remboursés"
-Private Const LIMITE_BAS As Single = 456             ' un tableau ne descend jamais plus bas (le texte du bas commence à 462 pt)
-' Nombre de colonnes (de ... à ...) du tableau qui permet de reconnaître chaque diapo du modèle
+
+' --- Options de couleur du tableau "Portefeuille" (True = actif, False = désactivé) ---
+Private Const COUPONS_EN_BLEU As Boolean = True      ' colonnes "Coupon Formule" et "Coupons Reçus" (aussi dans la synthèse)
+Private Const CG_EN_VERT As Boolean = True           ' nom des produits capital garanti, description "(CG)..."
+
+' --- Palette (format &HBBGGRR : l'équivalent RGB est donné en commentaire) ---
+Private Const COULEUR_VERT_FONCE As Long = &H3C3C00& ' RGB(0, 60, 60)    chiffres du total, évolution positive
+Private Const COULEUR_VERT As Long = &H85A155&       ' RGB(85, 161, 133) valeurs favorables, produits CG
+Private Const COULEUR_ROUGE As Long = &HC0&          ' RGB(192, 0, 0)    valeurs défavorables, barre sous le seuil capital
+Private Const COULEUR_BLEU As Long = &HA04E1F&       ' RGB(31, 78, 160)  coupons
+Private Const COULEUR_NOIR As Long = &H0&            ' RGB(0, 0, 0)      texte par défaut
+Private Const COULEUR_BLANC As Long = &HFFFFFF       ' RGB(255, 255, 255) fond des graphiques
+Private Const COULEUR_TRAIT As Long = &HA6A6A6       ' RGB(166, 166, 166) traits verticaux si le modèle n'en a pas
+
+' --- Seuils de couleur ---
+Private Const SEUIL_VL_ROUGE As Double = 100         ' VL sous ce niveau (en %) : rouge, sinon vert
+
+' --- Lecture de la feuille Report ---
+Private Const LIGNE_ENTETE_RPT As Long = 30          ' titres des colonnes
+Private Const PREMIERE_LIGNE_RPT As Long = 31        ' premier produit
+Private Const NB_COLONNES_LUES As Long = 80          ' titres lus jusqu'à la colonne CB
+Private Const LIGNE_CHOIX_COLONNES As Long = 28      ' 1 (affiché) / 0 (masqué) au-dessus des colonnes
+Private Const COLONNE_DEBUT_CHOIX As Long = 2        ' B
+Private Const COLONNE_FIN_CHOIX As Long = 40         ' AN
+
+' --- Pagination ---
+Private Const MAX_PRODUITS_PAGE As Long = 7          ' produits par diapo de détail (baisser si les pages sont trop chargées)
+Private Const MAX_REMB_PAGE As Long = 10             ' lignes par diapo "remboursés"
+Private Const LIMITE_BAS As Single = 456             ' un tableau ne descend jamais plus bas (texte du bas à 462 pt)
+
+' --- Reconnaissance des diapos : nombre de colonnes (min à max) de leur tableau ---
 Private Const COLS_SYNTHESE_MIN As Long = 6
 Private Const COLS_SYNTHESE_MAX As Long = 9
 Private Const COLS_REMB_MIN As Long = 11
 Private Const COLS_REMB_MAX As Long = 13
 Private Const COLS_DETAIL_MIN As Long = 14
 Private Const COLS_DETAIL_MAX As Long = 20
-' Interrupteurs de mise en forme du tableau "Portefeuille" (diapo détail) : True = actif, False = désactivé
-Private Const COUPONS_EN_BLEU As Boolean = True      ' colonnes "Coupon Formule" et "Coupons Reçus" en bleu
-Private Const CG_EN_VERT As Boolean = True           ' nom des produits Capital Garanti (description commençant par "(CG)") en vert
-Private Const NB_COLONNES_LUES As Long = 80          ' on lit les titres de la ligne 30 jusqu'à cette colonne (CB)
-Private Const LIGNE_CHOIX_COLONNES As Long = 28      ' ligne des 1 (affiché) et 0 (masqué) au-dessus des colonnes
-' Colonnes repérées par leur TITRE (ligne 30), jamais par leur lettre : elles peuvent donc changer de place.
-' Remplies par Rpt_RepererColonnes au début de la macro.
-Private titresEntete(1 To 80) As String              ' titres de la ligne 30, en majuscules, sur une seule ligne
-Private colIsin As Long                              ' colonne "ISIN" (écrit sous le nom du produit)
-Private colNomC As Long                              ' colonne "NomProduit" (doublon du nom, jamais ajoutée en plus)
-Private hauteurLigneModele As Single                  ' hauteur d'une ligne de données du tableau du modèle (réutilisée pour chaque page)
-Private produitsCG As Object                            ' ISIN des produits Capital Garanti (rempli à la lecture des produits)
-Private colNomProduit As Long                        ' colonne dont le titre est une date : le nom du produit, toujours en premier
 
-Private Const COLONNE_DEBUT_CHOIX As Long = 2        ' B
-Private Const COLONNE_FIN_CHOIX As Long = 40         ' AN
-Private Const MAX_GRAPHIQUES As Long = 6             ' graphiques repris au maximum
+' --- Graphiques (diapo synthèse 2/2) ---
+Private Const MAX_GRAPHIQUES As Long = 6
 Private Const ECART_GRAPHIQUES As Single = 10        ' espace entre deux graphiques
-Private Const X_GAUCHE As Single = 46.2              ' marge gauche des contenus du modèle
-Private Const LARGEUR_UTILE As Single = 864.6        ' largeur des contenus du modèle
-Private Const Y_GRAPH As Single = 128                ' haut de la zone des graphiques (diapo synthèse 2/2)
-Private Const H_GRAPH As Single = 330                ' hauteur de la zone des graphiques (fin à 458 pt, le texte du bas commence à 462)
-Private Const RATIO_BLOC_GRAPHIQUE As Single = 2     ' forme d'un bloc : largeur / hauteur (2 = deux fois plus large que haut)
+Private Const X_GAUCHE As Single = 46.2              ' marge gauche du modèle
+Private Const LARGEUR_UTILE As Single = 864.6        ' largeur utile du modèle
+Private Const Y_GRAPH As Single = 128                ' haut de la zone
+Private Const H_GRAPH As Single = 330                ' hauteur de la zone (fin à 458 pt)
+Private Const RATIO_BLOC_GRAPHIQUE As Single = 2     ' largeur / hauteur d'un graphique
 
+'======================================================================
+' VARIABLES DU MODULE (remplies pendant l'exécution, ne pas modifier)
+'======================================================================
 
-' --- Couleurs de la charte du modèle ---
-Private Function Rpt_VertFonce() As Long
-    Rpt_VertFonce = RGB(0, 60, 60)
-End Function
-Private Function Rpt_VertTexte() As Long
-    Rpt_VertTexte = RGB(85, 161, 133)
-End Function
-Private Function Rpt_Bleu() As Long
-    Rpt_Bleu = RGB(31, 78, 160)                           ' bleu des coupons (change les 3 chiffres pour un autre bleu)
-End Function
-Private Function Rpt_Rouge() As Long
-    Rpt_Rouge = RGB(192, 0, 0)
-End Function
+Private titresEntete(1 To 80) As String              ' titres de la ligne 30, en majuscules
+Private colIsin As Long                              ' colonne "ISIN"
+Private colNomC As Long                              ' colonne "NomProduit" (doublon du nom, jamais ajoutée)
+Private colNomProduit As Long                        ' colonne du nom du produit (titre = date), toujours en premier
+Private hauteurLigneModele As Single                 ' hauteur d'une ligne de données du modèle
+Private produitsCG As Object                         ' ISIN des produits capital garanti
 
 '======================================================================
 ' 1) POINT D'ENTREE
@@ -98,7 +118,7 @@ Sub GenererRapportPPT()
     Dim sldSynth As Object, sldGraph As Object, sldDetail As Object, sldRemb As Object
     Dim pagesDetail As Collection, pagesRemb As Collection
     Dim entetesDetail As Variant
-    Dim dateJour As Date
+    Dim dateRapport As Date
     Dim k As Long
     Dim etape As String
     Dim resumeRapport As String
@@ -118,7 +138,7 @@ Sub GenererRapportPPT()
         dateClose = Date
     End If
 
-    ' --- Emplacements : modèle (fixe) puis dossier de sortie (la seule question posée) ---
+    ' --- Chemins : modèle (fixe) puis dossier de sortie (seule question posée) ---
     cheminModele = Rpt_CheminModele()
     If cheminModele = "" Then Exit Sub
 
@@ -131,10 +151,10 @@ Sub GenererRapportPPT()
     End If
 
     debut = Timer
-    dateJour = dateClose                                  ' toutes les dates du rapport = date de "Produit au dd/mm/yyyy" (Excel)
+    dateRapport = dateClose                               ' toutes les dates du rapport = date de "Produit au"
     On Error GoTo Erreur
 
-    ' --- Accélération : pas de rafraîchissement d'écran, pas de recalcul ni d'événements pendant la macro ---
+    ' --- Accélération : écran, calcul et événements suspendus ---
     calcAvant = Application.Calculation
     evtAvant = Application.EnableEvents
     etatSauve = True
@@ -142,7 +162,7 @@ Sub GenererRapportPPT()
     Application.EnableEvents = False
     Application.Calculation = xlCalculationManual
 
-    ' --- Colonnes masquées : on les affiche le temps de la lecture, puis on remet comme avant ---
+    ' --- Colonnes masquées : affichées pendant la lecture, remises comme avant ensuite ---
     etape = "lecture de la feuille"
     For i = 1 To 60
         colsMasquees(i) = ws.Columns(i).Hidden
@@ -160,7 +180,7 @@ Sub GenererRapportPPT()
     End If
     Set lignesRemb = Rpt_LireRembourses(ws, entetesRemb)
 
-    ' --- Copie du modèle puis ouverture dans PowerPoint (fenêtre masquée = beaucoup plus rapide) ---
+    ' --- Copie du modèle puis ouverture dans PowerPoint (fenêtre masquée, plus rapide) ---
     etape = "copie du modèle"
     Application.StatusBar = "Rapport PPT : copie du modèle..."
     On Error Resume Next
@@ -176,7 +196,7 @@ Sub GenererRapportPPT()
     Set pptApp = CreateObject("PowerPoint.Application")
     Set pres = pptApp.Presentations.Open(cheminSortie, False, False, False)   ' ni lecture seule, ni sans titre, SANS fenêtre
 
-    ' Diapos repérées par le nombre de colonnes de leur tableau (une fourchette, pour accepter les variantes du modèle)
+    ' Diapos repérées par le nombre de colonnes de leur tableau
     Set sldSynth = Rpt_DiapoAvecTableau(pres, COLS_SYNTHESE_MIN, COLS_SYNTHESE_MAX)
     Set sldGraph = Rpt_DiapoAvecGraphiques(pres)
     Set sldDetail = Rpt_DiapoAvecTableau(pres, COLS_DETAIL_MIN, COLS_DETAIL_MAX)
@@ -190,7 +210,7 @@ Sub GenererRapportPPT()
         GoTo Fin
     End If
 
-    ' Les autres pages d'exemple du détail (même type de tableau) sont retirées : les pages sont refaites
+    ' Pages d'exemple supplémentaires du détail : retirées (les pages sont refaites)
     For k = pres.Slides.Count To 1 Step -1
         If pres.Slides(k).SlideIndex <> sldDetail.SlideIndex Then
             If Not Rpt_TableauNb(pres.Slides(k), COLS_DETAIL_MIN, COLS_DETAIL_MAX) Is Nothing Then pres.Slides(k).Delete
@@ -199,7 +219,7 @@ Sub GenererRapportPPT()
 
     etape = "mise à jour des dates"
     Application.StatusBar = "Rapport PPT : dates..."
-    Rpt_MettreAJourDates pres, dateJour
+    Rpt_MettreAJourDates pres, dateRapport
 
     If Not sldSynth Is Nothing Then
         etape = "synthèse"
@@ -215,7 +235,7 @@ Sub GenererRapportPPT()
 
     etape = "détail des produits"
     Application.StatusBar = "Rapport PPT : détail des produits..."
-    Set pagesDetail = Rpt_Paginer(sldDetail, entetesDetail, lignesProduits, MAX_PRODUITS_PAGE, "DETAIL", dateJour)
+    Set pagesDetail = Rpt_Paginer(sldDetail, entetesDetail, lignesProduits, MAX_PRODUITS_PAGE, "DETAIL", dateRapport)
 
     If Not sldRemb Is Nothing Then
         etape = "produits remboursés"
@@ -223,7 +243,7 @@ Sub GenererRapportPPT()
         If lignesRemb Is Nothing Then
             sldRemb.Delete                                  ' aucun remboursement : pas de diapo
         Else
-            Set pagesRemb = Rpt_Paginer(sldRemb, entetesRemb, lignesRemb, MAX_REMB_PAGE, "REMB", dateJour)
+            Set pagesRemb = Rpt_Paginer(sldRemb, entetesRemb, lignesRemb, MAX_REMB_PAGE, "REMB", dateRapport)
         End If
     End If
 
@@ -236,7 +256,7 @@ Sub GenererRapportPPT()
     On Error GoTo Erreur
     Application.StatusBar = False
 
-    ' (pas de IIf ici : il évalue les deux côtés, donc plante quand il n'y a aucun remboursement)
+    ' (pas de IIf : il évalue les deux côtés et plante sans remboursement)
     resumeRapport = lignesProduits.Count & " produit(s) sur " & pagesDetail.Count & " page(s)"
     If Not lignesRemb Is Nothing Then resumeRapport = resumeRapport & ", " & (lignesRemb.Count - 1) & " remboursement(s)"
     MsgBox "Rapport généré en " & Format(Timer - debut, "0") & " s et ouvert dans PowerPoint :" & vbCrLf & cheminSortie & vbCrLf & vbCrLf & resumeRapport, vbInformation
@@ -268,7 +288,7 @@ Erreur:
 
 End Sub
 
-' Première diapo qui contient un tableau de minCols à maxCols colonnes (Nothing sinon)
+' Première diapo avec un tableau de minCols à maxCols colonnes (Nothing sinon)
 Private Function Rpt_DiapoAvecTableau(pres As Object, minCols As Long, maxCols As Long) As Object
     Dim sld As Object
     Dim shp As Object
@@ -282,7 +302,7 @@ Private Function Rpt_DiapoAvecTableau(pres As Object, minCols As Long, maxCols A
     Next sld
 End Function
 
-' Premier tableau de la diapo qui a de minCols à maxCols colonnes (Nothing sinon)
+' Premier tableau de la diapo avec minCols à maxCols colonnes (Nothing sinon)
 Private Function Rpt_TableauNb(sld As Object, minCols As Long, maxCols As Long) As Object
     Dim shp As Object
 
@@ -296,7 +316,7 @@ Private Function Rpt_TableauNb(sld As Object, minCols As Long, maxCols As Long) 
     Next shp
 End Function
 
-' Liste "diapo 4 : 6 colonnes" de tous les tableaux du modèle (sert au message d'erreur quand le modèle n'est pas reconnu)
+' Liste des tableaux du modèle ("diapo 4 : 6 colonnes"), pour le message d'erreur
 Private Function Rpt_ListeTableaux(pres As Object) As String
     Dim sld As Object
     Dim shp As Object
@@ -311,7 +331,7 @@ Private Function Rpt_ListeTableaux(pres As Object) As String
     Rpt_ListeTableaux = texte
 End Function
 
-' Première diapo qui porte au moins 2 graphiques ou images d'exemple dans sa zone centrale (diapo "Synthèse 2/2")
+' Première diapo avec au moins 2 graphiques ou images d'exemple (diapo Synthèse 2/2)
 Private Function Rpt_DiapoAvecGraphiques(pres As Object) As Object
     Dim sld As Object
     Dim shp As Object
@@ -337,7 +357,7 @@ End Function
 ' 2) VERIFICATIONS ET PARAMETRES
 '======================================================================
 
-' La feuille active doit ressembler à un Report : on cherche les titres de la ligne 30 (peu importe leur colonne)
+' Vérifie que la feuille active est un Report (titres de la ligne 30)
 Private Function Rpt_FeuilleValide(ws As Worksheet) As Boolean
     Dim manque As String
 
@@ -356,7 +376,7 @@ Private Function Rpt_FeuilleValide(ws As Worksheet) As Boolean
     End If
 End Function
 
-' Lit les titres de la ligne 30 une seule fois et repère les colonnes ISIN, NomProduit et nom du produit (titre = date)
+' Lit les titres une seule fois et repère les colonnes ISIN, NomProduit et nom du produit
 Private Sub Rpt_RepererColonnes(ws As Worksheet)
     Dim c As Long
 
@@ -373,7 +393,7 @@ Private Sub Rpt_RepererColonnes(ws As Worksheet)
     Next c
 End Sub
 
-' Numéro de la première colonne dont le titre commence par "debut" (0 si absente)
+' Première colonne dont le titre commence par "debut" (0 si absente)
 Private Function Rpt_TrouverTitre(ByVal debut As String) As Long
     Dim c As Long
     Dim d As String
@@ -387,8 +407,8 @@ Private Function Rpt_TrouverTitre(ByVal debut As String) As Long
     Next c
 End Function
 
-' Chemin du modèle : la constante CHEMIN_MODELE_PPT ; sinon le chemin mémorisé dans Config_Import ;
-' sinon (modèle déplacé) on demande une fois le fichier et on le mémorise.
+' Chemin du modèle : CHEMIN_MODELE_PPT, sinon le chemin mémorisé dans Config_Import,
+' sinon on demande le fichier une fois et on le mémorise.
 Private Function Rpt_CheminModele() As String
     Dim chemin As String
     Dim choix As Variant
@@ -423,7 +443,7 @@ Private Function Rpt_FichierExiste(chemin As String) As Boolean
     On Error GoTo 0
 End Function
 
-' Dossier où enregistrer le rapport (le dernier dossier utilisé est proposé)
+' Dossier de sortie (le dernier utilisé est proposé)
 Private Function Rpt_ChoisirDossier() As String
     Dim dernier As String
 
@@ -497,7 +517,7 @@ End Function
 ' 3) LECTURE DES DONNEES EXCEL
 '======================================================================
 
-' Texte tel qu'affiché dans la cellule (gère erreurs Excel et colonnes trop étroites "####")
+' Texte affiché dans la cellule (gère les erreurs Excel et les "####")
 Private Function Rpt_Texte(rng As Range) As String
     Dim v As Variant
     Dim t As String
@@ -519,11 +539,10 @@ Private Function Rpt_Texte(rng As Range) As String
     Rpt_Texte = Replace(t, Chr(10), Chr(11))             ' saut de ligne Excel -> saut de ligne PowerPoint
 End Function
 
-' Colonnes du détail affichées dans le rapport, dans l'ordre d'apparition.
-' Règle : la ligne LIGNE_CHOIX_COLONNES (28) de la feuille Report contient un 1 (affichée) ou un 0 (masquée)
-' au-dessus de chaque colonne, de B à AN. La colonne du nom du produit est toujours affichée en première
-' position (l'ISIN est écrit sous le nom, donc B et C ne sont jamais ajoutées en plus).
-' Si personne n'a encore rempli cette ligne, on prend la sélection par défaut (Rpt_ColonnesParDefaut).
+' Colonnes du détail à afficher, dans l'ordre de la feuille.
+' La ligne 28 contient 1 (affichée) ou 0 (masquée) au-dessus de chaque colonne, de B à AN.
+' La colonne du nom du produit est toujours première (l'ISIN est écrit dessous).
+' Ligne 28 vide : sélection par défaut (Rpt_ColonnesParDefaut).
 Private Function Rpt_ColonnesAffichees(ws As Worksheet) As Collection
     Dim colonnes As Collection
     Dim c As Long
@@ -568,10 +587,8 @@ Private Function Rpt_ColonneChoisie(ws As Worksheet, c As Long) As Boolean
     If IsNumeric(v) Then Rpt_ColonneChoisie = (CDbl(v) = 1)
 End Function
 
-' Sélection utilisée tant que la ligne 28 n'est pas remplie (= le tableau de la maquette), repérée par les titres :
-' date d'achat, PAM, encours initial, coupons reçus, VL, perf sous-jacent, sous-jacent, coupon formule,
-' rappel potentiel, gains, seuils, description et émetteur. Les colonnes sont rangées dans l'ordre de la feuille.
-' La colonne VL s'appelle "VL Vente indic" ou "VL Achat, courtage inclus..." selon la cellule S26 : on accepte les deux.
+' Sélection par défaut (ligne 28 vide) : les colonnes du modèle, repérées par leur titre.
+' La colonne VL s'appelle "VL Vente indic" ou "VL Achat, courtage inclus..." : on accepte les deux.
 Private Function Rpt_ColonnesParDefaut() As Collection
     Dim titres As Variant, titre As Variant
     Dim liste As Collection
@@ -603,7 +620,7 @@ Private Function Rpt_TitreColonne(ws As Worksheet, c As Long, dateClose As Date)
     End Select
 End Function
 
-' Libellé écrit dans l'en-tête du tableau (comme sur la maquette) pour les titres Excel trop courts
+' Libellé d'en-tête affiché pour les titres Excel trop courts (ex. PAM)
 Private Function Rpt_LibelleAffiche(titre As String) As String
     Select Case UCase(titre)
         Case "PAM": Rpt_LibelleAffiche = "Prix d'achat moyen"
@@ -613,7 +630,7 @@ Private Function Rpt_LibelleAffiche(titre As String) As String
     End Select
 End Function
 
-' Une ligne par produit : un texte par colonne affichée, puis l'ISIN en dernier élément.
+' Une ligne par produit : un texte par colonne affichée, puis l'ISIN en dernier.
 ' entetes reçoit les titres des colonnes, dans le même ordre.
 Private Function Rpt_LireProduits(ws As Worksheet, dateClose As Date, ByRef entetes As Variant) As Collection
     Dim colonnes As Collection
@@ -632,7 +649,7 @@ Private Function Rpt_LireProduits(ws As Worksheet, dateClose As Date, ByRef ente
     Next i
     entetes = titres
 
-    ' Colonne de description : son titre commence par "(CG)" ; un produit est Capital Garanti si sa description commence par "(CG)"
+    ' Produit capital garanti = description qui commence par "(CG)"
     Set produitsCG = CreateObject("Scripting.Dictionary")
     colDescription = 0
     For i = 1 To NB_COLONNES_LUES
@@ -661,10 +678,10 @@ Private Function Rpt_LireProduits(ws As Worksheet, dateClose As Date, ByRef ente
 End Function
 
 
-' Lignes de la feuille Remboursements (créée par l'import) : titre en ligne 1, TOTAL en ligne 2,
-' en-têtes en ligne 3, produits à partir de la ligne 4. Nothing s'il n'y en a pas.
-' Les 12 colonnes du modèle sont toujours reprises ("-" quand le cours d'achat est inconnu).
-' Le dernier élément de chaque ligne est l'ISIN ; la ligne de total est placée en première position.
+' Lignes de la feuille Remboursements (créée par l'import) : titre en ligne 1, total en ligne 2,
+' en-têtes en ligne 3, produits dès la ligne 4. Nothing s'il n'y en a pas.
+' Les 12 colonnes du modèle sont toujours reprises ("-" si l'information est inconnue).
+' Dernier élément de chaque ligne = ISIN ; le total est placé en premier.
 Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Variant) As Collection
     Dim wsR As Worksheet
     Dim nomFeuille As String, prefixe As String
@@ -673,7 +690,7 @@ Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Vari
     Dim ligne As Variant
     Dim r As Long, j As Long, derniere As Long, nbCols As Long
     Dim titres() As Variant
-    ' Une feuille de remboursements par feuille Report : préfixe (Config_Import) + nom du Report, ex. "Remb_Report2"
+    ' Une feuille par Report : préfixe (Config_Import) + nom du Report, ex. "Remb_Report2"
     prefixe = Rpt_LireParam("PREFIXE_FEUILLE_REMBOURSEMENTS")
     If prefixe = "" Then prefixe = "Remb_"
     nomFeuille = Left(prefixe & wsReport.Name, 31)
@@ -684,7 +701,7 @@ Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Vari
     If wsR Is Nothing Then Exit Function
     If UCase(Rpt_Texte(wsR.Range("A3"))) <> "PRODUIT" Then Exit Function
 
-    ' Dernière ligne de données (la première cellule vide en colonne A arrête la lecture)
+    ' Dernière ligne de données (la première cellule vide de la colonne A arrête la lecture)
     derniere = 3
     For r = 4 To wsR.Cells(wsR.Rows.Count, "A").End(xlUp).Row
         If Rpt_Texte(wsR.Cells(r, 1)) = "" Then Exit For
@@ -692,7 +709,7 @@ Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Vari
     Next r
     If derniere < 4 Then Exit Function
 
-    ' Toujours les 12 colonnes du modèle ; une information inconnue (cours d'achat, gain...) s'écrit "-"
+    ' Toujours les 12 colonnes du modèle
     colonnes = Array(1, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14)
     nbCols = UBound(colonnes) + 1
 
@@ -713,7 +730,7 @@ Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Vari
         res.Add ligne
     Next r
 
-    ' Ligne de total (ligne 2 de la feuille), affichée en premier
+    ' Ligne de total (ligne 2), affichée en premier
     ReDim ligne(0 To nbCols)
     For j = 0 To nbCols - 1
         Select Case colonnes(j)
@@ -730,7 +747,7 @@ Private Function Rpt_LireRembourses(wsReport As Worksheet, ByRef entetes As Vari
     Set Rpt_LireRembourses = res
 End Function
 
-' Texte d'une cellule Remboursements, avec "-" quand l'information est inconnue
+' Texte d'une cellule Remboursements ("-" si inconnu)
 Private Function Rpt_TexteRemb(wsR As Worksheet, r As Long, c As Long) As String
     Dim v As Variant
     Dim t As String
@@ -757,10 +774,10 @@ End Function
 ' 4) POWERPOINT : DATES ET SYNTHESE (1/2)
 '======================================================================
 
-' Remplace toutes les dates du modèle par la date du rapport (celle de "Produit au"), sans toucher au reste des phrases :
-' vraies dates (02.12.2026, 02/12/2026), dates-types ("XX.XX.20XX", "xx/xx/20xx") et mois ("Décembre 2026", "MOIS 20xx").
-' Seules les zones de texte sont concernées (les tableaux ne sont pas touchés).
-Private Sub Rpt_MettreAJourDates(pres As Object, dateJour As Date)
+' Remplace les dates du modèle par la date du rapport (celle de "Produit au"), sans toucher au reste du texte :
+' dates (02.12.2026, 02/12/2026), dates-types (XX.XX.20XX) et mois ("Décembre 2026", "MOIS 20XX").
+' Seules les zones de texte sont concernées, pas les tableaux.
+Private Sub Rpt_MettreAJourDates(pres As Object, dateRapport As Date)
     Dim mois As Variant
     Dim reDate As Object
     Dim sld As Object, shp As Object
@@ -768,7 +785,7 @@ Private Sub Rpt_MettreAJourDates(pres As Object, dateJour As Date)
     Dim moisAnnee As String, texteTrouve As String, nouveau As String
 
     mois = Array("Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre")
-    moisAnnee = mois(Month(dateJour) - 1) & " " & Year(dateJour)
+    moisAnnee = mois(Month(dateRapport) - 1) & " " & Year(dateRapport)
 
     Set reDate = CreateObject("VBScript.RegExp")
     reDate.Global = True
@@ -784,9 +801,9 @@ Private Sub Rpt_MettreAJourDates(pres As Object, dateJour As Date)
                 For Each trouve In trouves
                     texteTrouve = trouve.Value
                     If InStr(texteTrouve, ".") > 0 Then
-                        nouveau = Format(dateJour, "dd.mm.yyyy")
+                        nouveau = Format(dateRapport, "dd.mm.yyyy")
                     ElseIf InStr(texteTrouve, "/") > 0 Then
-                        nouveau = Format(dateJour, "dd/mm/yyyy")
+                        nouveau = Format(dateRapport, "dd/mm/yyyy")
                     Else
                         nouveau = moisAnnee
                         If texteTrouve = UCase(texteTrouve) Then nouveau = UCase(moisAnnee)
@@ -809,18 +826,16 @@ Private Sub Rpt_RemplacerTexte(tr As Object, ancien As String, nouveau As String
     Loop While Not trouve Is Nothing And n < 20
 End Sub
 
-' Diapo "Synthèse (1/2)" : les formes du modèle (cartes, tableaux, barres, notes) sont REMPLIES, jamais redessinées.
-' Elles sont retrouvées par leur nom (CarteChiffre1..6, TableauSynthese, TableauBarrieres, PosLabel1.., NotesSynthese) :
-' on peut donc déplacer ou restyler ces formes dans PowerPoint, la macro garde la mise en forme du modèle.
-' Les cellules d'Excel sont repérées par leurs libellés ("Portefeuille géré", "Portefeuille en vie", "Barrières",
-' "Position des Autocalls"...), donc elles peuvent bouger dans la feuille sans casser la macro.
+' Diapo Synthèse 1/2 : les formes du modèle (cartes, tableaux, barres, notes) sont remplies, pas redessinées.
+' Formes repérées par leur nom dans PowerPoint, cellules d'Excel repérées par leurs libellés
+' ("Portefeuille géré", "Portefeuille en vie", "Barrières", "Position des Autocalls").
 Private Sub Rpt_RemplirSynthese(sld As Object, ws As Worksheet)
     Dim ancre As Range, c As Range
     Dim topRow As Long, leftCol As Long, rightCol As Long, i As Long
 
     Set ancre = Rpt_Trouver(ws, "PORTEFEUILLE G", 1, 40, 10, 40)
     If ancre Is Nothing Then
-        ' Plan B : le libellé est introuvable, on colle la zone d'Excel en image à la place des formes du modèle
+        ' Plan B : libellé introuvable, la zone d'Excel est collée en image
         For i = sld.Shapes.Count To 1 Step -1
             If sld.Shapes(i).Type <> 14 Then
                 If sld.Shapes(i).Top >= 126 And sld.Shapes(i).Top < 460 Then sld.Shapes(i).Delete
@@ -843,7 +858,7 @@ Private Sub Rpt_RemplirSynthese(sld As Object, ws As Worksheet)
     Rpt_SyntheseNotes sld, ws, topRow, leftCol
 End Sub
 
-' Forme du modèle retrouvée par son nom (Nothing si elle n'existe pas)
+' Forme du modèle retrouvée par son nom (Nothing si absente)
 Private Function Rpt_FormeNom(sld As Object, nom As String) As Object
     Dim shp As Object
 
@@ -855,7 +870,7 @@ Private Function Rpt_FormeNom(sld As Object, nom As String) As Object
     Next shp
 End Function
 
-' Forme qui se trouve à l'intérieur d'un groupe du modèle, retrouvée par son nom
+' Forme située dans un groupe du modèle, retrouvée par son nom
 Private Function Rpt_FormeDansGroupe(sld As Object, nom As String) As Object
     Dim shp As Object
     Dim i As Long
@@ -872,7 +887,7 @@ Private Function Rpt_FormeDansGroupe(sld As Object, nom As String) As Object
     Next shp
 End Function
 
-' Remplace le texte du paragraphe numéro k en gardant sa mise en forme (police, taille, couleur, gras, italique)
+' Remplace le texte du paragraphe k en gardant sa mise en forme
 Private Sub Rpt_EcrireParagraphe(tr As Object, k As Long, ByVal txt As String)
     Dim par As Object
     Dim n As Long
@@ -888,9 +903,9 @@ Private Sub Rpt_EcrireParagraphe(tr As Object, k As Long, ByVal txt As String)
     End If
 End Sub
 
-' Cartes de chiffres clés : le titre du modèle est conservé, seule la valeur (2e ligne) est remplacée.
-' Les cartes sont lues de gauche à droite dans Excel (titre en haut, valeur dessous) et dans le modèle (CarteChiffre1..6).
-' "Evolution" disparaît quand la VL du portefeuille est vide ; les cartes restantes sont alors réparties sur la même largeur.
+' Cartes de chiffres clés : le titre du modèle est gardé, seule la valeur (2e ligne) change.
+' Chaque carte reçoit la valeur d'Excel de même titre. "Evolution" disparaît si la VL du portefeuille est vide,
+' et les autres cartes se répartissent sur la même largeur.
 Private Sub Rpt_SyntheseCartes(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long, rightCol As Long)
     Dim formes() As Object
     Dim libelles(1 To 6) As String, valeurs(1 To 6) As String
@@ -913,7 +928,7 @@ Private Sub Rpt_SyntheseCartes(sld As Object, ws As Worksheet, topRow As Long, l
         End If
     Next c
 
-    ' Cartes du modèle (en haut de la diapo), triées de gauche à droite
+    ' Cartes du modèle, de gauche à droite
     ReDim formes(1 To 12)
     For i = 1 To sld.Shapes.Count
         If Left(sld.Shapes(i).Name, 12) = "CarteChiffre" And sld.Shapes(i).Top < 180 And nbCartes < 12 Then
@@ -935,7 +950,7 @@ Private Sub Rpt_SyntheseCartes(sld As Object, ws As Worksheet, topRow As Long, l
     vlVide = Rpt_VLPortefeuilleVide(ws)
     ReDim retirer(1 To nbCartes)
     For i = 1 To nbCartes
-        ' Chaque carte reçoit la valeur d'Excel qui porte le même titre ; titre inconnu : ordre d'Excel
+        ' Valeur d'Excel de même titre ; titre inconnu : ordre d'Excel
         k = Rpt_IndexLibelle(formes(i).TextFrame.TextRange.Paragraphs(1).Text, libelles, nbExcel)
         If k = 0 Then k = i
         If k > nbExcel Then
@@ -946,20 +961,20 @@ Private Sub Rpt_SyntheseCartes(sld As Object, ws As Worksheet, topRow As Long, l
             If valeurs(k) = "" Then valeurs(k) = "-"
             Rpt_EcrireParagraphe formes(i).TextFrame.TextRange, 2, valeurs(k)
             If i >= 4 Then
-                ' cartes grises (encours remboursé, performance, contribution) : le chiffre prend la couleur du titre de la carte
+                ' Cartes grises : le chiffre prend la couleur du titre
                 formes(i).TextFrame.TextRange.Paragraphs(2).Font.Color.RGB = formes(i).TextFrame.TextRange.Paragraphs(1).Font.Color.RGB
             End If
             If Left(UCase(libelles(k)), 9) = "EVOLUTION" Then
                 If Left(valeurs(k), 1) = "-" Then
-                    formes(i).TextFrame.TextRange.Paragraphs(2).Font.Color.RGB = Rpt_Rouge()
+                    formes(i).TextFrame.TextRange.Paragraphs(2).Font.Color.RGB = COULEUR_ROUGE
                 Else
-                    formes(i).TextFrame.TextRange.Paragraphs(2).Font.Color.RGB = Rpt_VertFonce()
+                    formes(i).TextFrame.TextRange.Paragraphs(2).Font.Color.RGB = COULEUR_VERT_FONCE
                 End If
             End If
         End If
     Next i
 
-    ' Cartes retirées : on les supprime et on répartit les autres sur la largeur d'origine
+    ' Cartes retirées : supprimées, les autres sont réparties sur la largeur d'origine
     xDebut = formes(1).Left
     xFin = formes(nbCartes).Left + formes(nbCartes).Width
     For i = 1 To nbCartes
@@ -982,8 +997,7 @@ Private Sub Rpt_SyntheseCartes(sld As Object, ws As Worksheet, topRow As Long, l
     End If
 End Sub
 
-' Numéro (1..nb) du libellé d'Excel qui correspond au titre d'une carte du modèle (10 premiers caractères, sans tenir
-' compte des majuscules) ; 0 si aucun ne correspond.
+' Numéro du libellé d'Excel qui correspond au titre d'une carte (10 premiers caractères) ; 0 si aucun.
 Private Function Rpt_IndexLibelle(ByVal titreCarte As String, libelles() As String, nb As Long) As Long
     Dim i As Long
     Dim cible As String
@@ -998,7 +1012,7 @@ Private Function Rpt_IndexLibelle(ByVal titreCarte As String, libelles() As Stri
     Next i
 End Function
 
-' Vrai si la VL du portefeuille (ligne "PORTEFEUILLE", colonne "VL Actuelle") est vide ou à 0
+' Vrai si la VL du portefeuille (colonne "VL Actuelle") est vide ou à 0
 Private Function Rpt_VLPortefeuilleVide(ws As Worksheet) As Boolean
     Dim entete As Range
     Dim colVL As Long, r As Long
@@ -1028,9 +1042,8 @@ Private Function Rpt_VLPortefeuilleVide(ws As Worksheet) As Boolean
     Next r
 End Function
 
-' Tableau "Portefeuille en vie" : de sa ligne de titres jusqu'à "Poche Cash".
-' Dans le modèle : ligne 1 = ligne vide, ligne 2 = en-têtes (conservés), lignes suivantes = données.
-' Les lignes en trop sont supprimées, les lignes manquantes ajoutées (copie de la dernière ligne).
+' Tableau "Portefeuille en vie", de ses titres jusqu'à "Poche Cash".
+' Modèle : ligne 1 vide, ligne 2 = en-têtes (gardés), lignes suivantes = données (ajoutées ou supprimées au besoin).
 Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long, rightCol As Long)
     Dim hdr As Range, poche As Range
     Dim shp As Object, tbl As Object
@@ -1059,7 +1072,7 @@ Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, 
         tbl.Rows.Add
     Loop
 
-    colCoupon = 0                                         ' colonne "Coupon Formule" repérée par le titre de l'en-tête du modèle
+    colCoupon = 0                                         ' colonne "Coupon Formule" (par son titre)
     For j = 2 To nbCols
         If Left(UCase(Rpt_Nettoyer(tbl.Cell(2, j).Shape.TextFrame.TextRange.Text)), 14) = "COUPON FORMULE" Then colCoupon = j
     Next j
@@ -1067,23 +1080,22 @@ Private Sub Rpt_SyntheseTableau(sld As Object, ws As Worksheet, topRow As Long, 
     For i = 1 To nbDonnees
         premier = UCase(Rpt_Nettoyer(Rpt_Texte(ws.Cells(hr + i, leftCol))))
         estTotal = (Left(premier, 5) = "TOTAL")
-        If estTotal Then couleurNormale = RGB(0, 60, 60) Else couleurNormale = RGB(0, 0, 0)
+        If estTotal Then couleurNormale = COULEUR_VERT_FONCE Else couleurNormale = COULEUR_NOIR
         For j = 1 To nbCols
             txt = Rpt_Nettoyer(Rpt_Texte(ws.Cells(hr + i, leftCol + j - 1)))
             If j = 1 Then
                 Rpt_EcrireLibelle tbl.Cell(i + 2, 1), txt
             Else
                 couleur = couleurNormale
-                If Left(txt, 1) = "-" And Rpt_EstNombre(txt) Then couleur = Rpt_Rouge()
-                If COUPONS_EN_BLEU And j = colCoupon Then couleur = Rpt_Bleu()   ' colonne "Coupon Formule" : même bleu que le détail
+                If Left(txt, 1) = "-" And Rpt_EstNombre(txt) Then couleur = COULEUR_ROUGE
+                If COUPONS_EN_BLEU And j = colCoupon Then couleur = COULEUR_BLEU   ' même bleu que le détail
                 Rpt_EcrireChiffre tbl.Cell(i + 2, j), txt, couleur
             End If
         Next j
     Next i
 End Sub
 
-' Libellé de ligne : si la cellule du modèle a deux lignes ("Actions" puis "(Non Garanti)" en italique),
-' le texte est coupé au premier "(".
+' Libellé de ligne : si la cellule a deux paragraphes ("Actions" puis "(Non Garanti)" en italique), le texte est coupé au premier "(".
 Private Sub Rpt_EcrireLibelle(cel As Object, txt As String)
     Dim tr As Object
     Dim p As Long
@@ -1106,7 +1118,7 @@ Private Sub Rpt_EcrireLibelle(cel As Object, txt As String)
     End If
 End Sub
 
-' Chiffre d'une cellule du tableau de synthèse : Lato 9 gras, centré, dans la couleur demandée
+' Chiffre du tableau de synthèse : Lato 9 gras, centré
 Private Sub Rpt_EcrireChiffre(cel As Object, txt As String, couleur As Long)
     With cel.Shape.TextFrame.TextRange
         .Text = txt
@@ -1118,8 +1130,7 @@ Private Sub Rpt_EcrireChiffre(cel As Object, txt As String, couleur As Long)
     End With
 End Sub
 
-' Barrières : le tableau du modèle est rempli (seuil capital / coupon / rappel en pire, moyenne et meilleur),
-' et le titre "Périmètre Equity Autocall (N Produits)" est mis à jour.
+' Barrières : tableau (seuils en pire / moyenne / meilleur) et titre "Périmètre Equity Autocall (N Produits)".
 Private Sub Rpt_SyntheseBarrieres(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long, rightCol As Long)
     Dim rb As Range, c As Range
     Dim noms As Variant
@@ -1133,7 +1144,7 @@ Private Sub Rpt_SyntheseBarrieres(sld As Object, ws As Worksheet, topRow As Long
     If rb Is Nothing Then Exit Sub
     br = rb.Row
 
-    ' Titres des 3 colonnes : "Pire / Moyenne / Meilleur" (ou "Worst / Moy / Best" dans les anciennes versions)
+    ' Titres des 3 colonnes : Pire / Moyenne / Meilleur (anciennement Worst / Moy / Best)
     noms = Array(Array("PIRE", "WORST"), Array("MOY"), Array("MEILLEUR", "BEST"))
     For k = 0 To 2
         Set c = Nothing
@@ -1156,7 +1167,7 @@ Private Sub Rpt_SyntheseBarrieres(sld As Object, ws As Worksheet, topRow As Long
         If Left(UCase(Rpt_Nettoyer(Rpt_Texte(ws.Cells(r, leftCol)))), 5) = "SEUIL" Then lignes.Add r
     Next r
 
-    ' Titre : "Périmètre Equity Autocall (N Produits)" (forme du modèle placée en haut du bloc de droite)
+    ' Titre du bloc de droite
     titre = ""
     Set c = Rpt_TrouverContient(ws, "EQUITY", br, br + 1, leftCol + 1, rightCol)
     If Not c Is Nothing Then titre = Rpt_Nettoyer(Rpt_Texte(c))
@@ -1184,20 +1195,20 @@ Private Sub Rpt_SyntheseBarrieres(sld As Object, ws As Worksheet, topRow As Long
         For j = 0 To 2
             txt = Rpt_Nettoyer(Rpt_Texte(ws.Cells(r, cols(j))))
             tbl.Cell(i + 1, j + 2).Shape.TextFrame.TextRange.Text = txt
-            ' Couleurs comme dans Excel : vert quand la valeur est négative, rouge quand elle est positive
+            ' Vert si négatif, rouge si positif (comme dans Excel)
             If Rpt_EstNombre(txt) Then
                 If Rpt_Valeur(txt) < 0 Then
-                    tbl.Cell(i + 1, j + 2).Shape.TextFrame.TextRange.Font.Color.RGB = Rpt_VertTexte()
+                    tbl.Cell(i + 1, j + 2).Shape.TextFrame.TextRange.Font.Color.RGB = COULEUR_VERT
                 ElseIf Rpt_Valeur(txt) > 0 Then
-                    tbl.Cell(i + 1, j + 2).Shape.TextFrame.TextRange.Font.Color.RGB = Rpt_Rouge()
+                    tbl.Cell(i + 1, j + 2).Shape.TextFrame.TextRange.Font.Color.RGB = COULEUR_ROUGE
                 End If
             End If
         Next j
     Next i
 End Sub
 
-' Position des autocalls : pour chaque ligne du modèle (PosLabel, PosFond, PosBarre, PosValeur), le texte
-' "N produits (x %)" est mis à jour et la barre prend la largeur du pourcentage. Les lignes absentes d'Excel sont masquées.
+' Position des autocalls : texte "N produits (x %)" et largeur de barre pour chaque ligne du modèle.
+' Les lignes absentes d'Excel sont masquées.
 Private Sub Rpt_SynthesePosition(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long, rightCol As Long)
     Dim pc As Range
     Dim lignes As Collection
@@ -1236,10 +1247,10 @@ Private Sub Rpt_SynthesePosition(sld As Object, ws As Worksheet, topRow As Long,
             If Not valeur Is Nothing Then valeur.TextFrame.TextRange.Text = CStr(it(0))
             If Not fond Is Nothing Then
                 If barre Is Nothing And (it(1) > 0 Or (i = 4 And Val(CStr(it(0))) > 0)) Then
-                    ' pas de barre dans le modèle pour cette ligne (ex. "en-dessous du seuil capital") : on en ajoute une en rouge
+                    ' Pas de barre dans le modèle pour cette ligne : on en ajoute une en rouge
                     Set barre = sld.Shapes.AddShape(1, fond.Left, fond.Top, fond.Width * Rpt_LargeurPct(CDbl(it(1))) / 100, fond.Height)
                     barre.Name = "PosBarre" & i
-                    barre.Fill.ForeColor.RGB = Rpt_Rouge()
+                    barre.Fill.ForeColor.RGB = COULEUR_ROUGE
                     barre.Line.Visible = 0
                 ElseIf Not barre Is Nothing Then
                     If it(1) > 0 Or (i = 4 And Val(CStr(it(0))) > 0) Then
@@ -1249,12 +1260,12 @@ Private Sub Rpt_SynthesePosition(sld As Object, ws As Worksheet, topRow As Long,
                         barre.Visible = 0
                     End If
                 End If
-                ' "En-dessous du seuil capital" (4e ligne) : barre rouge dès qu'il y a au moins un produit
+                ' 4e ligne (sous le seuil capital) : barre rouge dès qu'il y a un produit
                 If i = 4 And Val(CStr(it(0))) > 0 Then
                     If Not barre Is Nothing Then
                         barre.Fill.Visible = -1
                         barre.Fill.Solid
-                        barre.Fill.ForeColor.RGB = Rpt_Rouge()
+                        barre.Fill.ForeColor.RGB = COULEUR_ROUGE
                     End If
                 End If
             End If
@@ -1270,12 +1281,12 @@ Private Sub Rpt_SynthesePosition(sld As Object, ws As Worksheet, topRow As Long,
     Next i
 End Sub
 
-' Largeur de barre en % ; une barre à 0 % mais avec des produits reste visible (3 %)
+' Largeur de barre en % (3 % minimum pour rester visible)
 Private Function Rpt_LargeurPct(pct As Double) As Double
     If pct <= 0 Then Rpt_LargeurPct = 3 Else Rpt_LargeurPct = pct
 End Function
 
-' "3 (100%)" -> "3 produits (100%)" ; "0" -> "0 produit" (le mot est ajouté s'il manque)
+' "3 (100%)" devient "3 produits (100%)", "0" devient "0 produit"
 Private Function Rpt_AjouterProduits(ByVal texte As String) As String
     Dim n As Long, i As Long
     Dim chiffres As String, reste As String
@@ -1295,8 +1306,7 @@ Private Function Rpt_AjouterProduits(ByVal texte As String) As String
     End If
 End Function
 
-' Notes de bas de tableau : les lignes d'Excel qui commencent par "(" sous le bloc des barrières.
-' Chaque note remplace le paragraphe du modèle qui commence par la même référence : "(*)", "(1)", "(2)", "(3)".
+' Notes de bas de tableau : chaque ligne d'Excel commençant par "(" remplace le paragraphe du modèle de même référence.
 Private Sub Rpt_SyntheseNotes(sld As Object, ws As Worksheet, topRow As Long, leftCol As Long)
     Dim rb As Range
     Dim forme As Object
@@ -1330,7 +1340,7 @@ Private Sub Rpt_SyntheseNotes(sld As Object, ws As Worksheet, topRow As Long, le
     Next r
 End Sub
 
-' Plan B si le libellé "Portefeuille géré" est introuvable : la zone U8:AC28 collée en image
+' Plan B : la zone U8:AC28 collée en image
 Private Sub Rpt_SyntheseImage(sld As Object, ws As Worksheet)
     Dim shp As Object
     Dim echelle As Single
@@ -1346,7 +1356,7 @@ Private Sub Rpt_SyntheseImage(sld As Object, ws As Worksheet)
     shp.Top = 168
 End Sub
 
-' Copie une plage Excel et la colle dans la diapo en image vectorielle (sinon bitmap). Retourne la forme collée.
+' Colle une plage Excel dans la diapo en image (vectorielle, sinon bitmap)
 Private Function Rpt_CollerImage(sld As Object, zone As Range) As Object
     Dim rng As Object
     Dim essai As Long
@@ -1381,11 +1391,9 @@ End Function
 ' 5) POWERPOINT : GRAPHIQUES (diapo Synthèse 2/2)
 '======================================================================
 
-' Les graphiques de la feuille Report sont repris tels quels (même type, mêmes couleurs, mêmes libellés).
-' Chaque image d'exemple du modèle (diapo "Synthèse 2/2") sert d'EMPLACEMENT : le graphique d'Excel est collé à
-' la même position et à la même taille, puis l'image d'exemple est supprimée. Les emplacements sont pris dans
-' l'ordre de lecture (haut vers bas, puis gauche vers droite), comme les graphiques de la feuille.
-' Si le modèle n'a plus aucune image d'exemple, les graphiques sont rangés en grille centrée (voir RATIO_BLOC_GRAPHIQUE).
+' Les graphiques d'Excel sont repris tels quels. Chaque image d'exemple du modèle sert d'emplacement :
+' le graphique est collé à sa position et à sa taille, puis l'image est supprimée (ordre de lecture).
+' Sans image d'exemple, les graphiques sont rangés en grille centrée.
 Private Sub Rpt_RemplirGraphiques(sld As Object, ws As Worksheet)
     Dim graphiques As Collection
     Dim shp As Object
@@ -1402,7 +1410,7 @@ Private Sub Rpt_RemplirGraphiques(sld As Object, ws As Worksheet)
     nbGraphiques = graphiques.Count
     If nbGraphiques = 0 Then Exit Sub
 
-    ' Emplacements = images d'exemple du modèle dans la zone des graphiques
+    ' Emplacements = images d'exemple du modèle
     For Each shp In sld.Shapes
         If shp.Type = 13 And shp.Top >= 126 And shp.Top < 460 And nbEmplacements < 12 Then
             nbEmplacements = nbEmplacements + 1
@@ -1442,7 +1450,7 @@ Private Sub Rpt_RemplirGraphiques(sld As Object, ws As Worksheet)
         Exit Sub
     End If
 
-    ' Plan B : pas d'image d'exemple dans le modèle -> grille centrée
+    ' Plan B : pas d'image d'exemple, grille centrée
     If nbGraphiques = 1 Then
         nbColonnes = 1
     ElseIf nbGraphiques <= 4 Then
@@ -1474,7 +1482,7 @@ Private Sub Rpt_RemplirGraphiques(sld As Object, ws As Worksheet)
     Next ligne
 End Sub
 
-' Graphiques de la feuille, triés dans l'ordre de lecture (haut vers bas, gauche vers droite). 6 au maximum.
+' Graphiques de la feuille, en ordre de lecture (6 au maximum)
 Private Function Rpt_ListerGraphiques(ws As Worksheet) As Collection
     Dim liste As Collection
     Dim co As ChartObject
@@ -1518,9 +1526,8 @@ Private Function Rpt_ListerGraphiques(ws As Worksheet) As Collection
     Set Rpt_ListerGraphiques = liste
 End Function
 
-' Copie un graphique Excel dans la diapo, à la taille demandée.
-' Le graphique est d'abord redimensionné dans Excel au même format que l'emplacement (avec la même densité
-' de texte), copié en image vectorielle (nette à toute taille), puis remis à sa taille d'origine.
+' Copie un graphique Excel dans la diapo à la taille demandée : il est redimensionné dans Excel, copié en image
+' vectorielle, puis remis à sa taille d'origine. Fond blanc plein (certains graphiques sont transparents).
 Private Sub Rpt_PlacerGraphique(sld As Object, co As ChartObject, x As Single, y As Single, w As Single, h As Single)
     Dim largeurOrigine As Single, hauteurOrigine As Single, agrandissement As Double
     Dim shp As Object, rng As Object
@@ -1564,7 +1571,7 @@ Private Sub Rpt_PlacerGraphique(sld As Object, co As ChartObject, x As Single, y
     On Error Resume Next
     shp.Fill.Visible = -1                                 ' fond blanc (certains graphiques d'Excel sont transparents)
     shp.Fill.Solid
-    shp.Fill.ForeColor.RGB = RGB(255, 255, 255)
+    shp.Fill.ForeColor.RGB = COULEUR_BLANC
     shp.Fill.Transparency = 0
     On Error GoTo 0
 
@@ -1579,12 +1586,12 @@ End Sub
 ' 6) POWERPOINT : TABLEAUX PAGINES (DETAIL PRODUITS ET REMBOURSES)
 '======================================================================
 
-' Sous-titre de la diapo ("Au jj.mm.aaaa") : "(i/N)" est ajouté quand il y a plusieurs pages
-Private Sub Rpt_SousTitre(sld As Object, dateJour As Date, numero As Long, total As Long)
+' Sous-titre "Au jj.mm.aaaa", avec "(i/N)" s'il y a plusieurs pages
+Private Sub Rpt_SousTitre(sld As Object, dateRapport As Date, numero As Long, total As Long)
     Dim shp As Object
     Dim t As String
 
-    t = "Au " & Format(dateJour, "dd.mm.yyyy")
+    t = "Au " & Format(dateRapport, "dd.mm.yyyy")
     If total > 1 Then t = t & " (" & numero & "/" & total & ")"
     For Each shp In sld.Shapes
         If shp.HasTextFrame Then
@@ -1598,9 +1605,8 @@ Private Sub Rpt_SousTitre(sld As Object, dateJour As Date, numero As Long, total
     Next shp
 End Sub
 
-' Clé d'une colonne du détail, déduite de son titre : permet de reconnaître la même colonne dans le modèle
-' ("Prix d'achat moyen") et dans Excel ("PAM"), et de gérer "VL Vente indic" ou "VL Achat, courtage inclus...".
-' Un titre inconnu sert lui-même de clé.
+' Clé d'une colonne déduite de son titre : reconnaît la même colonne dans le modèle ("Prix d'achat moyen")
+' et dans Excel ("PAM"). Un titre inconnu sert de clé.
 Private Function Rpt_CleColonne(ByVal titre As String) As String
     Dim t As String
 
@@ -1627,7 +1633,7 @@ Private Function Rpt_CleColonne(ByVal titre As String) As String
     End Select
 End Function
 
-' Tableau principal d'une diapo du modèle ("TableauRapport"), sinon le premier tableau visible de la bonne taille
+' Tableau d'une diapo du modèle ("TableauRapport"), sinon le premier tableau de la bonne taille
 Private Function Rpt_TableauRapport(sld As Object, mode As String) As Object
     Dim shp As Object
 
@@ -1645,12 +1651,10 @@ Private Function Rpt_TableauRapport(sld As Object, mode As String) As Object
     End If
 End Function
 
-' Prépare le tableau du modèle avant de remplir les pages. Retourne, pour chaque colonne du tableau, le numéro de
-' la colonne correspondante dans "entetes" (0 = aucune).
-'   DETAIL : une colonne du modèle absente de la sélection (ligne 28) est supprimée ; une colonne choisie qui n'existe
-'            pas dans le modèle est ajoutée ; les colonnes gardent la largeur totale d'origine ;
-'            l'en-tête de la 1re colonne devient "Produit au jj/mm/aaaa" (date d'Excel).
-'   REMB   : le modèle a 12 colonnes ; sans cours d'achat connu (7 colonnes dans Excel) on garde les 7 colonnes utiles.
+' Adapte le tableau du modèle aux colonnes choisies. Retourne, pour chaque colonne du tableau, son numéro dans "entetes".
+'   DETAIL : colonnes non choisies supprimées, colonnes choisies absentes du modèle ajoutées, largeur totale conservée,
+'            traits verticaux repositionnés, 1re colonne = "Produit au jj/mm/aaaa".
+'   REMB   : les 12 colonnes du modèle sont conservées.
 Private Function Rpt_AdapterColonnes(shp As Object, entetes As Variant, mode As String) As Long()
     Dim tbl As Object
     Dim mapCol() As Long
@@ -1758,11 +1762,9 @@ Private Function Rpt_AdapterColonnes(shp As Object, entetes As Variant, mode As 
     Rpt_AdapterColonnes = mapCol
 End Function
 
-' Traits verticaux du détail : seulement 2, placés par le titre des colonnes (donc justes même si les colonnes changent) :
-'   - avant "VL Vente / VL Achat" (ou avant "Perf. Sj." si la VL n'est pas affichée)
-'   - avant "Sous-Jacent"
-' Tous les autres traits verticaux (ceux du modèle, ceux copiés avec les colonnes ajoutées, celui avant "Gain actuel") sont effacés.
-' Le style du trait (couleur, épaisseur) est repris du modèle, en-tête et corps séparément.
+' Traits verticaux du détail : deux seulement, placés d'après les titres :
+'   avant "VL Vente / VL Achat" (ou "Perf. Sj." sans VL) et avant "Sous-Jacent".
+' Tous les autres sont effacés. Style (couleur, épaisseur) repris du modèle, en-tête et corps séparément.
 Private Sub Rpt_PlacerSeparateurs(tbl As Object)
     Dim couleurEnt As Long, couleurCorps As Long
     Dim epaisseurEnt As Single, epaisseurCorps As Single
@@ -1772,8 +1774,8 @@ Private Sub Rpt_PlacerSeparateurs(tbl As Object)
     Dim avant(1 To 2) As Long, k As Long
 
     nbCol = tbl.Columns.Count
-    couleurEnt = RGB(166, 166, 166): epaisseurEnt = 1
-    couleurCorps = RGB(166, 166, 166): epaisseurCorps = 1
+    couleurEnt = COULEUR_TRAIT: epaisseurEnt = 1
+    couleurCorps = COULEUR_TRAIT: epaisseurCorps = 1
 
     On Error Resume Next
     For j = 1 To nbCol                                    ' style relevé sur le premier trait vertical visible du modèle
@@ -1842,9 +1844,8 @@ Private Sub Rpt_EffacerBordure(cel As Object, cote As Long)
     On Error GoTo 0
 End Sub
 
-' Copie la mise en forme d'une cellule de tableau vers une autre (PowerPoint n'en copie pas quand il ajoute une
-' ligne ou une colonne) : fond, marges, alignement vertical, bordures, et police / taille / gras / couleur de chaque paragraphe.
-' La cellule d'arrivée reçoit aussi le texte d'exemple de la cellule d'origine, qui sera remplacé ensuite sans perdre la forme.
+' Copie la mise en forme d'une cellule vers une autre (PowerPoint n'en copie pas pour une ligne ou colonne ajoutée) :
+' fond, marges, alignement, bordures, police de chaque paragraphe. Le texte d'exemple est copié aussi.
 Private Sub Rpt_CopierFormatCellule(src As Object, dst As Object)
     Dim k As Long, p As Long, nbPar As Long
 
@@ -1883,8 +1884,7 @@ Private Sub Rpt_CopierFormatCellule(src As Object, dst As Object)
     On Error GoTo 0
 End Sub
 
-' Colonne ajoutée dans le tableau du détail : elle copie la mise en forme de la colonne de gauche, avec le fond de
-' la ligne (comme la 1re colonne) et l'en-tête du titre choisi.
+' Colonne ajoutée au détail : mise en forme de la colonne de gauche, fond de la ligne, texte noir, titre choisi.
 Private Sub Rpt_FormaterColonneAjoutee(tbl As Object, pos As Long, titre As String)
     Dim i As Long
 
@@ -1893,17 +1893,16 @@ Private Sub Rpt_FormaterColonneAjoutee(tbl As Object, pos As Long, titre As Stri
         Rpt_CopierFormatCellule tbl.Cell(i, pos - 1), tbl.Cell(i, pos)
         On Error Resume Next
         If i > 1 Then tbl.Cell(i, pos).Shape.Fill.ForeColor.RGB = tbl.Cell(i, 1).Shape.Fill.ForeColor.RGB
-        If i > 1 Then tbl.Cell(i, pos).Shape.TextFrame.TextRange.Font.Color.RGB = RGB(0, 0, 0)   ' pas la couleur d'exemple de la colonne voisine
+        If i > 1 Then tbl.Cell(i, pos).Shape.TextFrame.TextRange.Font.Color.RGB = COULEUR_NOIR   ' pas la couleur d'exemple du voisin
         tbl.Cell(i, pos).Shape.TextFrame.TextRange.ParagraphFormat.Alignment = 2
         On Error GoTo 0
     Next i
     tbl.Cell(1, pos).Shape.TextFrame.TextRange.Text = titre
 End Sub
 
-' Remplit les diapos page après page, à partir du tableau du modèle.
-' 1) le tableau est adapté aux colonnes choisies ; 2) une copie intacte de la diapo sert à créer les pages suivantes ;
-' 3) chaque page garde la mise en forme du modèle ; si le tableau descend trop bas malgré tout (textes très longs),
-' la dernière ligne passe à la page suivante. Retourne la liste des diapos utilisées.
+' Remplit les pages une à une : 1) le tableau est adapté aux colonnes choisies, 2) une copie intacte de la diapo sert
+' à créer les pages suivantes, 3) si le tableau descend trop bas, la dernière ligne passe à la page suivante.
+' Retourne la liste des diapos utilisées.
 Private Function Rpt_Paginer(sldDepart As Object, entetes As Variant, lignes As Collection, _
                              maxParPage As Long, mode As String, dateTitre As Date) As Collection
 
@@ -2008,7 +2007,7 @@ Private Function Rpt_RemplirPage(sld As Object, entetes As Variant, lignes As Co
 End Function
 
 ' Écrit une cellule de données en gardant la mise en forme du modèle (police, taille, fond, bordures).
-' Seules les couleurs de chiffres sont recalculées : VL, perf du sous-jacent et seuils (détail) ; gains et perfs (remboursés).
+' Couleurs recalculées : VL, perf. Sj. et seuils (détail) ; gains et perfs (remboursés) ; coupons en bleu.
 Private Sub Rpt_EcrireCelluleCorps(cel As Object, ByVal txt As String, ByVal isin As String, ByVal j As Long, _
                                    ByVal titre As String, ByVal mode As String)
     Dim tr As Object
@@ -2022,7 +2021,7 @@ Private Sub Rpt_EcrireCelluleCorps(cel As Object, ByVal txt As String, ByVal isi
         If tr.Paragraphs.Count >= 2 Then Rpt_EcrireParagraphe tr, 2, isin
         ' Produit Capital Garanti : nom en vert (l'ISIN et les autres produits gardent la couleur du modèle)
         If CG_EN_VERT And mode = "DETAIL" And Not produitsCG Is Nothing Then
-            If produitsCG.Exists(UCase(Trim(isin))) Then tr.Paragraphs(1).Font.Color.RGB = Rpt_VertTexte()
+            If produitsCG.Exists(UCase(Trim(isin))) Then tr.Paragraphs(1).Font.Color.RGB = COULEUR_VERT
         End If
         Exit Sub
     End If
@@ -2031,15 +2030,15 @@ Private Sub Rpt_EcrireCelluleCorps(cel As Object, ByVal txt As String, ByVal isi
     t = UCase(Trim(titre))
     If mode = "DETAIL" Then
         cleColonne = Rpt_CleColonne(titre)
-        If COUPONS_EN_BLEU And (cleColonne = "COUPON_FORMULE" Or cleColonne = "COUPONS_RECUS") Then tr.Font.Color.RGB = Rpt_Bleu()
+        If COUPONS_EN_BLEU And (cleColonne = "COUPON_FORMULE" Or cleColonne = "COUPONS_RECUS") Then tr.Font.Color.RGB = COULEUR_BLEU
         If Left(t, 8) = "VL VENTE" Or Left(t, 8) = "VL ACHAT" Or Left(t, 8) = "PERF. SJ" Or Left(t, 5) = "SEUIL" Then
             couleur = Rpt_CouleurDetail(titre, txt)
-            If couleur < 0 Then couleur = RGB(0, 0, 0)
+            If couleur < 0 Then couleur = COULEUR_NOIR
             tr.Font.Color.RGB = couleur
         End If
     ElseIf Left(t, 4) = "GAIN" Or Left(t, 4) = "PERF" Then
         If Rpt_EstNombre(txt) Then
-            If Rpt_Valeur(txt) < 0 Then tr.Font.Color.RGB = Rpt_Rouge() Else tr.Font.Color.RGB = Rpt_VertTexte()
+            If Rpt_Valeur(txt) < 0 Then tr.Font.Color.RGB = COULEUR_ROUGE Else tr.Font.Color.RGB = COULEUR_VERT
         End If
     End If
 End Sub
@@ -2058,9 +2057,8 @@ Private Function Rpt_BasTableau(shp As Object) As Single
     Rpt_BasTableau = shp.Top + total
 End Function
 
-' Couleurs du détail produits, comme dans le modèle. -1 = ne pas changer.
-'   col 2 (VL) : rouge sous 100%, vert sinon ; col 3 (perf sous-jacent) : rouge si négatif, vert sinon
-'   col 11, 12, 13 (seuils rappel / coupon / capital) : vert si négatif, noir sinon
+' Couleur d'une valeur du détail selon sa colonne (-1 = inchangée) :
+'   VL : rouge sous SEUIL_VL_ROUGE, vert sinon | Perf. Sj. : rouge si négatif, vert sinon | Seuils : vert si négatif
 Private Function Rpt_CouleurDetail(nomCol As String, txt As String) As Long
     Dim titre As String
 
@@ -2069,11 +2067,11 @@ Private Function Rpt_CouleurDetail(nomCol As String, txt As String) As Long
     titre = UCase(Trim(nomCol))
 
     If Left(titre, 8) = "VL VENTE" Or Left(titre, 8) = "VL ACHAT" Then   ' VL : rouge sous 100%, vert sinon
-        If Rpt_Valeur(txt) < 100 Then Rpt_CouleurDetail = Rpt_Rouge() Else Rpt_CouleurDetail = Rpt_VertTexte()
+        If Rpt_Valeur(txt) < SEUIL_VL_ROUGE Then Rpt_CouleurDetail = COULEUR_ROUGE Else Rpt_CouleurDetail = COULEUR_VERT
     ElseIf Left(titre, 8) = "PERF. SJ" Then              ' performance du sous-jacent : rouge si négative
-        If Rpt_Valeur(txt) < 0 Then Rpt_CouleurDetail = Rpt_Rouge() Else Rpt_CouleurDetail = Rpt_VertTexte()
+        If Rpt_Valeur(txt) < 0 Then Rpt_CouleurDetail = COULEUR_ROUGE Else Rpt_CouleurDetail = COULEUR_VERT
     ElseIf Left(titre, 5) = "SEUIL" Then                 ' seuils : vert quand ils sont sous le niveau actuel
-        If Rpt_Valeur(txt) < 0 Then Rpt_CouleurDetail = Rpt_VertTexte()
+        If Rpt_Valeur(txt) < 0 Then Rpt_CouleurDetail = COULEUR_VERT
     End If
 End Function
 
